@@ -22,6 +22,12 @@
 #define C_BLUE        0x001F
 
 // Мост совместимости с кодом OLED
+#ifdef SSD1306_WHITE
+  #undef SSD1306_WHITE
+#endif
+#ifdef SSD1306_BLACK
+  #undef SSD1306_BLACKa
+#endif
 #define SSD1306_WHITE        C_WHITE
 #define SSD1306_BLACK        C_BLACK
 #define SSD1306_SWITCHCAPVCC 0x02
