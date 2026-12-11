@@ -874,14 +874,14 @@ void drawOled() {
 
 #if defined(DISPLAY_ST7789) && defined(ESP32)
   if (ota_percent >= 0) { drawOtaST7789(ota_percent); return; }
-  if (menuActive()) { menuDraw(); return; } // Меню на цветном ST7789
+  if (menuActive()) return; // Меню перерисовывается только в menuTick() по событию!
   drawUI_ST7789(temp_f, target_temp, output_power, is_heating, ssr_on, 
                 fan_active, profile.name, PHASE_NAMES[profile.current_phase], 
                 fault, buzzer.mute, oled_sleeping, temp_valid);
   return;
 #elif defined(DISPLAY_NOKIA5110) && defined(ESP32)
   if (ota_percent >= 0) { drawOtaNokia(ota_percent); return; }
-  if (menuActive()) { menuDraw(); return; } // Меню на Nokia 5110
+  if (menuActive()) return; // Меню перерисовывается только в menuTick() по событию!
   drawUI_Nokia(temp_f, target_temp, output_power, is_heating, ssr_on, 
                fan_active, profile.name, PHASE_NAMES[profile.current_phase], 
                fault, buzzer.mute, oled_sleeping, temp_valid);
@@ -1520,9 +1520,11 @@ void setup() {
   });
 
   // ================= НАДЁЖНЫЙ RAW BINARY OTA ОБРАБОТЧИК =================
+  static bool ota_aborted = false;
+
   server.on("/update", HTTP_POST, 
     [](AsyncWebServerRequest *request) {
-      bool failed = Update.hasError();
+      bool failed = ota_aborted || Update.hasError();
       if (failed) {
         Serial.print(F("[OTA] Failed: "));
         Update.printError(Serial);
@@ -1533,12 +1535,15 @@ void setup() {
     },
     NULL, // onUpload (не нужен для raw body)
     [](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
+      if (!index) ota_aborted = false;
+      if (ota_aborted) return;
+
       // Проверка PIN-кода через заголовок
       const AsyncWebHeader* h = request->getHeader("X-PIN");
-    if (web_pin[0] && (!h || h->value() != web_pin)) {
-      Update.setError(UPDATE_ERROR_MAGIC_BYTE); // Помечаем как фатальную ошибку!
-      return;
-    }
+      if (web_pin[0] && (!h || h->value() != web_pin)) {
+        ota_aborted = true; // Помечаем как фатальную ошибку!
+        return;
+      }
 
       if (!index) {
         stopHeating();
@@ -1547,7 +1552,7 @@ void setup() {
         // 1. Проверка минимального размера пакета и стандартного Magic Byte
         if (len < 16 || data[0] != 0xE9) {
           Serial.println(F("[OTA] Rejected: Invalid firmware magic byte (not 0xE9)!"));
-          Update.setError(UPDATE_ERROR_MAGIC_BYTE);
+          ota_aborted = true;
           return;
         }
 
@@ -1556,7 +1561,7 @@ void setup() {
         // У бинарника ESP8266 адрес сегмента IRAM 0x4010xxxx (байт 11 = 0x40, байт 10 = 0x10)
         if (data[11] != 0x40 || data[10] != 0x10) {
           Serial.println(F("[OTA] Rejected: Firmware is compiled for ESP32, cannot flash to ESP8266!"));
-          Update.setError(UPDATE_ERROR_MAGIC_BYTE);
+          ota_aborted = true;
           return;
         }
 #elif defined(ESP32)
@@ -1564,7 +1569,7 @@ void setup() {
         uint16_t chip_id = data[12] | (data[13] << 8);
         if (chip_id != 0x0000 || data[11] == 0x40) {
           Serial.println(F("[OTA] Rejected: Firmware is compiled for ESP8266, cannot flash to ESP32!"));
-          Update.setError(UPDATE_ERROR_MAGIC_BYTE);
+          ota_aborted = true;
           return;
         }
 #endif
@@ -1572,13 +1577,14 @@ void setup() {
         uint32_t maxSpace = ESP.getFreeSketchSpace();
         if (total > maxSpace) {
           Serial.println(F("[OTA] Error: File is too large for free sketch space!"));
-          Update.setError(UPDATE_ERROR_SPACE);
+          ota_aborted = true;
           return;
         }
 
         if (!Update.begin(total, U_FLASH)) {
           Serial.print(F("[OTA] Begin error: "));
           Update.printError(Serial);
+          ota_aborted = true;
           return;
         }
 
