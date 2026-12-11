@@ -21,6 +21,7 @@ enum MenuScreen : uint8_t { MS_CLOSED = 0, MS_MAIN, MS_PROFILES, MS_SETTINGS, MS
 enum MenuConfirmKind : uint8_t { MC_PROFILE = 0, MC_TUNE };
 
 uint8_t  menu_screen = MS_CLOSED;
+uint8_t  prev_tft_screen = MS_CLOSED;
 uint8_t  menu_sel = 0, menu_info_page = 0, menu_return = MS_MAIN;
 uint8_t  menu_confirm_kind = MC_PROFILE, menu_confirm_idx = 0;
 uint32_t menu_last_input = 0;
@@ -43,7 +44,18 @@ void menuOpen() {
   buzzer.play(SND_CLICK);
 }
 
-void menuClose() { menu_screen = MS_CLOSED; menu_dirty = false; }
+void menuClose() {
+  if (menu_screen == MS_CLOSED) return;
+  menu_screen = MS_CLOSED;
+  menu_dirty = false;
+  prev_tft_screen = MS_CLOSED;
+  if (!oled_sleeping && oled_ok) {
+#if defined(DISPLAY_ST7789) && defined(ESP32)
+    display.fillScreen(C_BLACK);
+#endif
+    drawOled(); // Мгновенно перерисовываем рабочий экран без артефактов фона
+  }
+}
 
 static uint8_t menuCount() {
   switch (menu_screen) {
@@ -168,7 +180,10 @@ static void menuRowTFT(uint8_t row, const char* text, bool sel) {
 }
 
 void menuDraw() {
-  display.fillScreen(C_BLACK);
+  if (menu_screen != prev_tft_screen) {
+    display.fillScreen(C_BLACK);
+    prev_tft_screen = menu_screen;
+  }
   char line[32];
 
   switch (menu_screen) {
